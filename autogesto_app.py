@@ -1,3 +1,4 @@
+import base64
 import datetime, io, os, sqlite3
 import pandas as pd
 import plotly.express as px
@@ -5,6 +6,11 @@ import streamlit as st
 from fpdf import FPDF
 
 DB_PATH = os.path.join("data", "autogesto.db")
+
+GEAR_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+<path fill="#9aa5b4" d="M53 8l2 9a34 34 0 0 1 7 3l8-5 7 7-5 8a34 34 0 0 1 3 7l9 2v10l-9 2a34 34 0 0 1-3 7l5 8-7 7-8-5a34 34 0 0 1-7 3l-2 9H43l-2-9a34 34 0 0 1-7-3l-8 5-7-7 5-8a34 34 0 0 1-3-7l-9-2V45l9-2a34 34 0 0 1 3-7l-5-8 7-7 8 5a34 34 0 0 1 7-3l2-9h10zm-5 24a18 18 0 1 0 0 36 18 18 0 0 0 0-36z"/>
+</svg>"""
+GEAR_URI = "data:image/svg+xml;base64," + base64.b64encode(GEAR_SVG.encode("utf-8")).decode("ascii")
 
 def init_db():
     os.makedirs("data", exist_ok=True)
@@ -29,7 +35,7 @@ def pdf_ticket(row):
     pdf.set_font("Helvetica", "B", 16)
     pdf.cell(0, 10, f"AUTOGESTO - TICKET #{int(row['id']):05d}", ln=True, align="C")
     pdf.set_font("Helvetica", "", 11)
-    for k in ["fecha", "cliente", "vehiculo", "matricula", "servicio", "estado", "notes"]:
+    for k in ["fecha", "cliente", "vehiculo", "matricula", "servicio", "estado", "notas"]:
         pdf.cell(0, 8, f"{k.capitalize()}: {row[k]}", ln=True)
     pdf.cell(0, 8, f"Costo: ${float(row['costo']):,.2f}", ln=True)
     return bytes(pdf.output())
@@ -43,161 +49,185 @@ def excel_bytes(df_c, df_t):
 
 st.set_page_config(page_title="AutoGesto", layout="wide")
 
-# --- ESTÉTICA INDUSTRIAL: LÁMINA METÁLICA Y ENGRANAJES EN MOVIMIENTO ---
-st.markdown("""
+st.markdown(f"""
 <style>
-    @keyframes spin-cw {
-        from { transform: rotate(0deg); }
-        to { transform: rotate(360deg); }
-    }
-    @keyframes spin-ccw {
-        from { transform: rotate(0deg); }
-        to { transform: rotate(-360deg); }
-    }
+    @keyframes ag-spin-cw {{
+        from {{ transform: rotate(0deg); }}
+        to {{ transform: rotate(360deg); }}
+    }}
+    @keyframes ag-spin-ccw {{
+        from {{ transform: rotate(0deg); }}
+        to {{ transform: rotate(-360deg); }}
+    }}
 
-    /* Fondo de lámina metálica texturizada (patrón de metal estriado / chapa industrial) */
-    .stApp {
-        background-color: #0f1115;
-        background-image: 
-            radial-gradient(circle at 50% 50%, rgba(20, 24, 30, 0.4) 0%, rgba(10, 12, 15, 0.85) 100%),
-            linear-gradient(45deg, #171b22 25%, transparent 25%),
-            linear-gradient(-45deg, #171b22 25%, transparent 25%),
-            linear-gradient(45deg, transparent 75%, #171b22 75%),
-            linear-gradient(-45deg, transparent 75%, #171b22 75%);
-        background-size: 16px 16px;
-        background-position: 0 0, 8px 0, 8px -8px, 0px 8px;
-        color: #f1f3f5;
-        position: relative;
-        overflow-x: hidden;
-    }
+    /* Lámina metálica cepillada + remaches leves en el contenedor real de Streamlit */
+    [data-testid="stAppViewContainer"], .stApp {{
+        background-color: #12151b !important;
+        background-image:
+            repeating-linear-gradient(
+                90deg,
+                rgba(255, 255, 255, 0.025) 0px,
+                rgba(255, 255, 255, 0.025) 1px,
+                transparent 1px,
+                transparent 4px
+            ),
+            repeating-linear-gradient(
+                180deg,
+                rgba(255, 255, 255, 0.015) 0px,
+                rgba(0, 0, 0, 0.22) 2px,
+                transparent 5px
+            ),
+            radial-gradient(circle at 15% 15%, rgba(160, 175, 195, 0.14), transparent 45%),
+            radial-gradient(circle at 85% 85%, rgba(120, 135, 155, 0.12), transparent 50%) !important;
+        color: #f1f5f9 !important;
+    }}
 
-    /* Engranajes flotantes animados en las esquinas */
-    .gear-corner {
+    [data-testid="stHeader"], [data-testid="stToolbar"] {{
+        background: transparent !important;
+    }}
+
+    /* Engranajes en las 4 esquinas */
+    .ag-gear {{
         position: fixed;
         pointer-events: none;
-        z-index: 0;
-        opacity: 0.12;
-        fill: #808a96;
-    }
-    .gear-top-left {
-        top: -40px;
-        left: -40px;
-        width: 180px;
-        height: 180px;
-        animation: spin-cw 25s linear infinite;
-    }
-    .gear-top-left-sub {
-        top: 90px;
-        left: -20px;
-        width: 110px;
-        height: 110px;
-        animation: spin-ccw 16s linear infinite;
-    }
-    .gear-bottom-right {
-        bottom: -50px;
-        right: -50px;
-        width: 220px;
-        height: 220px;
-        animation: spin-ccw 30s linear infinite;
-    }
-    .gear-bottom-right-sub {
-        bottom: 120px;
-        right: -10px;
-        width: 120px;
-        height: 120px;
-        animation: spin-cw 20s linear infinite;
-    }
+        z-index: 1;
+        opacity: 0.16;
+        background: url("{GEAR_URI}") center / contain no-repeat;
+        filter: drop-shadow(0 0 6px rgba(0, 0, 0, 0.7));
+    }}
+    .ag-g1 {{ width: 190px; height: 190px; top: -55px; left: -55px; animation: ag-spin-cw 28s linear infinite; }}
+    .ag-g2 {{ width: 110px; height: 110px; top: 75px; left: 45px; opacity: 0.11; animation: ag-spin-ccw 18s linear infinite; }}
+    .ag-g3 {{ width: 220px; height: 220px; bottom: -65px; right: -65px; animation: ag-spin-ccw 34s linear infinite; }}
+    .ag-g4 {{ width: 120px; height: 120px; bottom: 85px; right: 65px; opacity: 0.11; animation: ag-spin-cw 22s linear infinite; }}
 
-    /* Traer el contenido al frente */
-    .block-container {
+    .block-container {{
         position: relative;
-        z-index: 10;
-    }
+        z-index: 2;
+    }}
 
-    /* Título principal metálico plateado / cromo */
-    h1 {
-        background: linear-gradient(135deg, #ffffff 10%, #bdc4cc 50%, #7e8794 100%);
+    h1 {{
+        background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 55%, #64748b 100%);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
         font-weight: 800 !important;
-        letter-spacing: 1px;
-        text-shadow: 0px 2px 4px rgba(0, 0, 0, 0.6);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-        padding-bottom: 12px;
-    }
+        border-bottom: 1px solid rgba(203, 213, 225, 0.22);
+        padding-bottom: 10px;
+    }}
 
-    /* Tarjetas de métricas tipo bloque de metal */
-    [data-testid="stMetric"] {
-        background: linear-gradient(145deg, #20242c, #14171c);
-        border: 1px solid #3d4552;
+    [data-testid="stMetric"] {{
+        background: linear-gradient(160deg, rgba(45, 52, 64, 0.88), rgba(20, 24, 31, 0.94));
+        border: 1px solid rgba(148, 163, 184, 0.35);
         border-radius: 10px;
         padding: 16px 20px;
-        box-shadow: inset 0 1px 1px rgba(255,255,255,0.05), 0 6px 16px rgba(0, 0, 0, 0.5);
-    }
-    [data-testid="stMetricLabel"] {
-        color: #9aa2ae !important;
-        font-weight: 500;
-    }
-    [data-testid="stMetricValue"] {
-        color: #ffffff !important;
-        font-family: 'Courier New', Courier, monospace;
-    }
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 8px 20px rgba(0, 0, 0, 0.45);
+    }}
+    [data-testid="stMetricLabel"] {{ color: #cbd5e1 !important; }}
+    [data-testid="stMetricValue"] {{ color: #ffffff !important; font-family: Consolas, monospace; }}
 
-    /* Pestañas de acero cepillado */
-    .stTabs [data-baseweb="tab-list"] {
-        gap: 6px;
-        border-bottom: 1px solid #3d4552;
-    }
-    .stTabs [data-baseweb="tab"] {
-        background-color: #171b22;
-        color: #9aa2ae !important;
-        border: 1px solid #2f3642;
-        border-radius: 6px 6px 0 0;
-        padding: 8px 20px;
-        font-weight: 600;
-    }
-    .stTabs [aria-selected="true"] {
-        background: linear-gradient(180deg, #323945, #1e232b) !important;
+    .stTabs [data-baseweb="tab"] {{
+        background: rgba(25, 30, 38, 0.85) !important;
+        color: #cbd5e1 !important;
+        border: 1px solid rgba(148, 163, 184, 0.25) !important;
+        border-radius: 8px 8px 0 0 !important;
+    }}
+    .stTabs [aria-selected="true"] {{
+        background: linear-gradient(180deg, #475569, #1e293b) !important;
         color: #ffffff !important;
-        border-top: 2px solid #8e97a4 !important;
-        border-bottom: none !important;
-    }
+        border-bottom-color: transparent !important;
+    }}
 
-    /* Contenedores y Formularios */
-    [data-testid="stForm"] {
-        background: rgba(22, 26, 33, 0.9);
-        border: 1px solid #353c48;
+    [data-testid="stForm"] {{
+        background: rgba(20, 24, 31, 0.86) !important;
+        border: 1px solid rgba(148, 163, 184, 0.28) !important;
         border-radius: 10px;
-        padding: 24px;
-        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4);
-    }
-    input, textarea, [data-baseweb="select"] > div {
-        background-color: #0e1115 !important;
+        padding: 20px;
+    }}
+    input, textarea, [data-baseweb="select"] > div {{
+        background-color: #0d1015 !important;
+        color: #f8fafc !important;
+        border-color: rgba(148, 163, 184, 0.35) !important;
+    }}
+    .stButton > button, .stDownloadButton > button {{
+        background: linear-gradient(180deg, #4b5563, #1f2937) !important;
         color: #ffffff !important;
-        border: 1px solid #454f5d !important;
-        border-radius: 6px !important;
-    }
-
-    /* Botones de acero remachado */
-    .stButton > button, .stDownloadButton > button {
-        background: linear-gradient(180deg, #424a56, #21262d);
-        color: #ffffff !important;
-        border: 1px solid #5a6473;
-        border-radius: 6px;
-        font-weight: 600;
-        box-shadow: inset 0 1px 0 rgba(255,255,255,0.1), 0 3px 6px rgba(0,0,0,0.3);
-        transition: all 0.2s;
-    }
-    .stButton > button:hover, .stDownloadButton > button:hover {
-        background: linear-gradient(180deg, #535d6c, #2b323b);
-        border-color: #a4afbe;
-        box-shadow: 0 4px 10px rgba(0,0,0,0.4);
-    }
+        border: 1px solid rgba(203, 213, 225, 0.35) !important;
+    }}
 </style>
+<div class="ag-gear ag-g1"></div>
+<div class="ag-gear ag-g2"></div>
+<div class="ag-gear ag-g3"></div>
+<div class="ag-gear ag-g4"></div>
+""", unsafe_allow_html=True)
 
-<!-- SVGs de Engranajes Mecánicos -->
-<svg class="gear-corner gear-top-left" viewBox="0 0 100 100">
-    <path d="M50 35c-8.3 0-15 6.7-15 15s6.7 15 15 15 15-6.7 15-15-6.7-15-15-15zm0 24c-5 0-9-4-9-9s4-9 9-9 9 4 9 9-4 9-9 9zm0-35c-1.7 0-3 1.3-3 3v4.2c-2.3.5-4.5 1.5-6.5 2.8l-3-3c-1.2-1.2-3.1-1.2-4.2 0l-2.8 2.8c-1.2 1.2-1.2 3.1 0 4.2l3 3c-1.3 2-2.3 4.2-2.8 6.5H30c-1.7 0-3 1.3-3 3v4c0 1.7 1.3 3 3 3h4.2c.5 2.3 1.5 4.5 2.8 6.5l-3 3c-1.2 1.2-1.2 3.1 0 4.2l2.8 2.8c1.2 1.2 3.1 1.2 4.2 0l3-3c2 1.3 4.2 2.3 6.5 2.8V76c0 1.7 1.3 3 3 3h4c1.7 0 3-1.3 3-3v-4.2c2.3-.5 4.5-1.5 6.5-2.8l3 3c1.2 1.2 3.1 1.2 4.2 0l2.8-2.8c1.2-1.2 1.2-3.1 0-4.2l-3-3c1.3-2 2.3-4.2 2.8-6.5H70c1.7 0 3-1.3 3-3v-4c0-1.7-1.3-3-3-3h-4.2c-.5-2.3-1.5-4.5-2.8-6.5l3-3c1.2-1.2 1.2-3.1 0-4.2l-2.8-2.8c-1.2-1.2-3.1-1.2-4.2 0l-3 3c-2-1.3-4.2-2.3-6.5-2.8V27c0-1.7-1.3-3-3-3h-4z"/>
-</svg>
-<svg class="gear-corner gear-top-left-sub" viewBox="0 0 100 100">
-    <path d="M50 35c-8.3 0-15 6.7-15 15s6.7 15 15 15 15-6.7 15-15-6.7-15-15-15zm0 24c-5 0-9-4-9-9s4-9 9-9 9 4 9 9-4 9-9 9zm0-35c-1.7 0-3 1.3-3 3v4.2c-2.3.5-4.5 1.5-6.5 2.8l-3-3c-1.2
+init_db()
+st.title("AutoGesto CRM (Local)")
+
+df_c = query_df("SELECT * FROM clientes ORDER BY id DESC")
+df_t = query_df("""SELECT t.id, t.fecha, c.nombre AS cliente, c.vehiculo, c.matricula,
+                   t.servicio, t.estado, t.costo, t.notas
+                   FROM tickets t JOIN clientes c ON t.cliente_id = c.id ORDER BY t.id DESC""")
+
+tab1, tab2, tab3, tab4 = st.tabs(["Dashboard", "Clientes", "Tickets", "Excel"])
+
+with tab1:
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Clientes", len(df_c))
+    m2.metric("Tickets", len(df_t))
+    m3.metric("Total", f"${df_t['costo'].sum() if not df_t.empty else 0:,.2f}")
+    if not df_t.empty:
+        fig = px.pie(
+            df_t,
+            names="estado",
+            title="Tickets por estado",
+            color_discrete_sequence=["#e2e8f0", "#94a3b8", "#64748b", "#334155"],
+        )
+        fig.update_layout(
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            font_color="#f1f5f9",
+        )
+        st.plotly_chart(fig, use_container_width=True)
+
+with tab2:
+    with st.form("fc", clear_on_submit=True):
+        nombre = st.text_input("Nombre*")
+        tel = st.text_input("Teléfono")
+        veh = st.text_input("Vehículo")
+        mat = st.text_input("Matrícula*")
+        km = st.number_input("Km", 0, step=1000)
+        if st.form_submit_button("Guardar"):
+            try:
+                conn = sqlite3.connect(DB_PATH)
+                conn.execute("INSERT INTO clientes (nombre,telefono,vehiculo,matricula,kilometraje) VALUES (?,?,?,?,?)",
+                             (nombre, tel, veh, mat.upper().strip(), int(km)))
+                conn.commit(); conn.close(); st.rerun()
+            except Exception as e:
+                st.error(str(e))
+    st.dataframe(df_c, use_container_width=True, hide_index=True)
+
+with tab3:
+    if df_c.empty:
+        st.info("Primero carga un cliente.")
+    else:
+        opts = {f"{r['nombre']} - {r['matricula']}": int(r["id"]) for _, r in df_c.iterrows()}
+        with st.form("ft", clear_on_submit=True):
+            cli = st.selectbox("Cliente", list(opts.keys()))
+            fec = st.date_input("Fecha", value=datetime.date.today())
+            srv = st.text_input("Servicio*")
+            est = st.selectbox("Estado", ["Abierto", "En proceso", "Listo", "Entregado"])
+            cos = st.number_input("Costo", 0.0, step=10.0)
+            nots = st.text_area("Notas")
+            if st.form_submit_button("Crear ticket"):
+                conn = sqlite3.connect(DB_PATH)
+                conn.execute("INSERT INTO tickets (cliente_id,fecha,servicio,estado,costo,notas) VALUES (?,?,?,?,?,?)",
+                             (opts[cli], str(fec), srv, est, float(cos), nots))
+                conn.commit(); conn.close(); st.rerun()
+        st.dataframe(df_t, use_container_width=True, hide_index=True)
+        if not df_t.empty:
+            tid = st.selectbox("PDF Ticket", df_t["id"].tolist())
+            fila = df_t[df_t["id"] == tid].iloc[0]
+            st.download_button("Bajar PDF", pdf_ticket(fila), f"ticket_{int(tid):05d}.pdf", "application/pdf")
+
+with tab4:
+    st.download_button("Bajar Excel", excel_bytes(df_c, df_t), "autogesto.xlsx",
+                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
