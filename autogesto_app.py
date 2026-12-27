@@ -1,5 +1,4 @@
-import base64
-import datetime, io, os, sqlite3
+import base64, datetime, io, os, sqlite3
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -12,42 +11,138 @@ GEAR_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
 </svg>"""
 GEAR_URI = "data:image/svg+xml;base64," + base64.b64encode(GEAR_SVG.encode("utf-8")).decode("ascii")
 
-def init_db():
+def get_conn():
     os.makedirs("data", exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+def _column_exists(conn, table, col):
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return any(r[1] == col for r in rows)
+
+def init_db():
+    conn = get_conn()
     c = conn.cursor()
     c.execute("""CREATE TABLE IF NOT EXISTS clientes (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT NOT NULL,
-        telefono TEXT, vehiculo TEXT, matricula TEXT UNIQUE, kilometraje INTEGER)""")
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        nombre TEXT NOT NULL,
+        telefono TEXT,
+        vehiculo TEXT,
+        matricula TEXT UNIQUE,
+        kilometraje INTEGER DEFAULT 0,
+        email TEXT DEFAULT '',
+        notas TEXT DEFAULT '',
+        creado_en TEXT DEFAULT ''
+    )""")
     c.execute("""CREATE TABLE IF NOT EXISTS tickets (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, cliente_id INTEGER, fecha TEXT,
-        servicio TEXT, estado TEXT, costo REAL, notas TEXT)""")
-    conn.commit(); conn.close()
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        cliente_id INTEGER NOT NULL,
+        fecha TEXT NOT NULL,
+        servicio TEXT NOT NULL,
+        estado TEXT DEFAULT 'Abierto',
+        costo REAL DEFAULT 0,
+        pagado REAL DEFAULT 0,
+        metodo_pago TEXT DEFAULT 'Efectivo',
+        proxima_visita TEXT DEFAULT '',
+        notas TEXT DEFAULT '',
+        FOREIGN KEY (cliente_id) REFERENCES clientes(id)
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS repuestos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        codigo TEXT UNIQUE,
+        nombre TEXT NOT NULL,
+        stock INTEGER DEFAULT 0,
+        precio REAL DEFAULT 0
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS seguimientos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        cliente_id INTEGER NOT NULL,
+        fecha_programada TEXT NOT NULL,
+        canal TEXT DEFAULT 'WhatsApp',
+        motivo TEXT NOT NULL,
+        estado TEXT DEFAULT 'Pendiente',
+        FOREIGN KEY (cliente_id) REFERENCES clientes(id)
+    )""")
+
+    # Migración segura si ya existía una DB de versiones anteriores
+    for col, ddl in [
+        ("email", "ALTER TABLE clientes ADD COLUMN email TEXT DEFAULT ''"),
+        ("notas", "ALTER TABLE clientes ADD COLUMN notas TEXT DEFAULT ''"),
+        ("creado_en", "ALTER TABLE clientes ADD COLUMN creado_en TEXT DEFAULT ''"),
+    ]:
+        if not _column_exists(conn, "clientes", col):
+            c.execute(ddl)
+
+    for col, ddl in [
+        ("pagado", "ALTER TABLE tickets ADD COLUMN pagado REAL DEFAULT 0"),
+        ("metodo_pago", "ALTER TABLE tickets ADD COLUMN metodo_pago TEXT DEFAULT 'Efectivo'"),
+        ("proxima_visita", "ALTER TABLE tickets ADD COLUMN proxima_visita TEXT DEFAULT ''"),
+    ]:
+        if not _column_exists(conn, "tickets", col):
+            c.execute(ddl)
+
+    conn.commit()
+    conn.close()
 
 def query_df(sql, params=()):
-    conn = sqlite3.connect(DB_PATH)
+    conn = get_conn()
     df = pd.read_sql_query(sql, conn, params=params)
     conn.close()
     return df
 
+def _safe_pdf_text(val):
+    s = "" if val is None else str(val)
+    return s.encode("latin-1", "replace").decode("latin-1")
+
 def pdf_ticket(row):
-    pdf = FPDF(); pdf.add_page()
+    pdf = FPDF()
+    pdf.add_page()
     pdf.set_font("Helvetica", "B", 16)
-    pdf.cell(0, 10, f"AUTOGESTO - TICKET #{int(row['id']):05d}", ln=True, align="C")
+    pdf.cell(0, 10, _safe_pdf_text(f"AUTOGESTO - ORDEN #{int(row['id']):05d}"), ln=True, align="C")
+    pdf.ln(3)
     pdf.set_font("Helvetica", "", 11)
-    for k in ["fecha", "cliente", "vehiculo", "matricula", "servicio", "estado", "notas"]:
-        pdf.cell(0, 8, f"{k.capitalize()}: {row[k]}", ln=True)
-    pdf.cell(0, 8, f"Costo: ${float(row['costo']):,.2f}", ln=True)
+    campos = [
+        ("Fecha", row.get("fecha", "")),
+        ("Cliente", row.get("cliente", "")),
+        ("Telefono", row.get("telefono", "")),
+        ("Vehiculo", row.get("vehiculo", "")),
+        ("Matricula", row.get("matricula", "")),
+        ("Servicio", row.get("servicio", "")),
+        ("Estado", row.get("estado", "")),
+        ("Metodo de pago", row.get("metodo_pago", "")),
+        ("Proxima visita", row.get("proxima_visita", "")),
+        ("Notas", row.get("notas", "")),
+    ]
+    for label, val in campos:
+        pdf.multi_cell(0, 7, _safe_pdf_text(f"{label}: {val}"))
+    costo = float(row.get("costo") or 0)
+    pagado = float(row.get("pagado") or 0)
+    saldo = max(costo - pagado, 0.0)
+    pdf.ln(3)
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.cell(0, 8, _safe_pdf_text(f"Total: ${costo:,.2f}  |  Pagado: ${pagado:,.2f}  |  Saldo: ${saldo:,.2f}"), ln=True)
     return bytes(pdf.output())
 
-def excel_bytes(df_c, df_t):
+def excel_bytes(df_c, df_t, df_r, df_s):
     out = io.BytesIO()
+    resumen = pd.DataFrame([{
+        "clientes": len(df_c),
+        "tickets": len(df_t),
+        "facturacion_total": float(df_t["costo"].sum()) if not df_t.empty else 0.0,
+        "cobrado_total": float(df_t["pagado"].sum()) if not df_t.empty else 0.0,
+        "saldo_pendiente": float(df_t["saldo"].sum()) if not df_t.empty else 0.0,
+        "seguimientos_pendientes": int((df_s["estado"] == "Pendiente").sum()) if not df_s.empty else 0,
+    }])
     with pd.ExcelWriter(out, engine="openpyxl") as w:
+        resumen.to_excel(w, index=False, sheet_name="Resumen")
         df_t.to_excel(w, index=False, sheet_name="Tickets")
         df_c.to_excel(w, index=False, sheet_name="Clientes")
+        df_r.to_excel(w, index=False, sheet_name="Repuestos")
+        df_s.to_excel(w, index=False, sheet_name="Seguimientos")
     return out.getvalue()
 
-st.set_page_config(page_title="AutoGesto", layout="wide")
+st.set_page_config(page_title="AutoGesto CRM", layout="wide")
 
 st.markdown(f"""
 <style>
@@ -60,174 +155,372 @@ st.markdown(f"""
         to {{ transform: rotate(-360deg); }}
     }}
 
-    /* Lámina metálica cepillada + remaches leves en el contenedor real de Streamlit */
-    [data-testid="stAppViewContainer"], .stApp {{
-        background-color: #12151b !important;
+    [data-testid="stAppViewContainer"],
+    [data-testid="stAppViewContainer"] > .main,
+    .stApp,
+    section.main {{
+        background-color: #181c23 !important;
         background-image:
             repeating-linear-gradient(
-                90deg,
-                rgba(255, 255, 255, 0.025) 0px,
-                rgba(255, 255, 255, 0.025) 1px,
-                transparent 1px,
-                transparent 4px
+                105deg,
+                rgba(255, 255, 255, 0.045) 0px,
+                rgba(255, 255, 255, 0.045) 2px,
+                rgba(0, 0, 0, 0.18) 2px,
+                rgba(0, 0, 0, 0.18) 6px
             ),
-            repeating-linear-gradient(
-                180deg,
-                rgba(255, 255, 255, 0.015) 0px,
-                rgba(0, 0, 0, 0.22) 2px,
-                transparent 5px
-            ),
-            radial-gradient(circle at 15% 15%, rgba(160, 175, 195, 0.14), transparent 45%),
-            radial-gradient(circle at 85% 85%, rgba(120, 135, 155, 0.12), transparent 50%) !important;
-        color: #f1f5f9 !important;
+            linear-gradient(135deg, #252b35 0%, #14181f 48%, #202630 100%) !important;
+        color: #f8fafc !important;
     }}
 
-    [data-testid="stHeader"], [data-testid="stToolbar"] {{
+    [data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecoration"] {{
         background: transparent !important;
     }}
 
-    /* Engranajes en las 4 esquinas */
-    .ag-gear {{
+    .ag-gear-css {{
         position: fixed;
         pointer-events: none;
-        z-index: 1;
-        opacity: 0.16;
-        background: url("{GEAR_URI}") center / contain no-repeat;
-        filter: drop-shadow(0 0 6px rgba(0, 0, 0, 0.7));
+        z-index: 5;
+        border-radius: 50%;
+        opacity: 0.32;
+        background:
+            repeating-conic-gradient(
+                from 0deg,
+                rgba(203, 213, 225, 0.65) 0deg 14deg,
+                transparent 14deg 30deg
+            );
+        -webkit-mask: radial-gradient(circle, transparent 0 34%, #000 35% 68%, transparent 69%);
+        mask: radial-gradient(circle, transparent 0 34%, #000 35% 68%, transparent 69%);
     }}
-    .ag-g1 {{ width: 190px; height: 190px; top: -55px; left: -55px; animation: ag-spin-cw 28s linear infinite; }}
-    .ag-g2 {{ width: 110px; height: 110px; top: 75px; left: 45px; opacity: 0.11; animation: ag-spin-ccw 18s linear infinite; }}
-    .ag-g3 {{ width: 220px; height: 220px; bottom: -65px; right: -65px; animation: ag-spin-ccw 34s linear infinite; }}
-    .ag-g4 {{ width: 120px; height: 120px; bottom: 85px; right: 65px; opacity: 0.11; animation: ag-spin-cw 22s linear infinite; }}
+    .ag-gear-css::after {{
+        content: "";
+        position: absolute;
+        inset: 28%;
+        border-radius: 50%;
+        border: 3px dashed rgba(226, 232, 240, 0.55);
+    }}
+    .ag-g-tl {{ width: 210px; height: 210px; top: -65px; left: -65px; animation: ag-spin-cw 24s linear infinite; }}
+    .ag-g-tr {{ width: 140px; height: 140px; top: -45px; right: -45px; animation: ag-spin-ccw 19s linear infinite; }}
+    .ag-g-bl {{ width: 160px; height: 160px; bottom: -55px; left: -55px; animation: ag-spin-ccw 28s linear infinite; }}
+    .ag-g-br {{ width: 240px; height: 240px; bottom: -75px; right: -75px; animation: ag-spin-cw 32s linear infinite; }}
 
     .block-container {{
         position: relative;
-        z-index: 2;
+        z-index: 10;
     }}
 
     h1 {{
-        background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 55%, #64748b 100%);
+        background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 60%, #64748b 100%);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
         font-weight: 800 !important;
-        border-bottom: 1px solid rgba(203, 213, 225, 0.22);
+        border-bottom: 1px solid rgba(203, 213, 225, 0.28);
         padding-bottom: 10px;
     }}
 
     [data-testid="stMetric"] {{
-        background: linear-gradient(160deg, rgba(45, 52, 64, 0.88), rgba(20, 24, 31, 0.94));
-        border: 1px solid rgba(148, 163, 184, 0.35);
+        background: linear-gradient(160deg, rgba(51, 60, 74, 0.9), rgba(20, 24, 31, 0.95)) !important;
+        border: 1px solid rgba(148, 163, 184, 0.42) !important;
         border-radius: 10px;
         padding: 16px 20px;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 8px 20px rgba(0, 0, 0, 0.45);
     }}
     [data-testid="stMetricLabel"] {{ color: #cbd5e1 !important; }}
     [data-testid="stMetricValue"] {{ color: #ffffff !important; font-family: Consolas, monospace; }}
 
     .stTabs [data-baseweb="tab"] {{
-        background: rgba(25, 30, 38, 0.85) !important;
+        background: rgba(25, 30, 38, 0.9) !important;
         color: #cbd5e1 !important;
-        border: 1px solid rgba(148, 163, 184, 0.25) !important;
+        border: 1px solid rgba(148, 163, 184, 0.3) !important;
         border-radius: 8px 8px 0 0 !important;
     }}
     .stTabs [aria-selected="true"] {{
         background: linear-gradient(180deg, #475569, #1e293b) !important;
         color: #ffffff !important;
-        border-bottom-color: transparent !important;
     }}
 
     [data-testid="stForm"] {{
-        background: rgba(20, 24, 31, 0.86) !important;
-        border: 1px solid rgba(148, 163, 184, 0.28) !important;
+        background: rgba(20, 24, 31, 0.88) !important;
+        border: 1px solid rgba(148, 163, 184, 0.35) !important;
         border-radius: 10px;
         padding: 20px;
     }}
     input, textarea, [data-baseweb="select"] > div {{
         background-color: #0d1015 !important;
         color: #f8fafc !important;
-        border-color: rgba(148, 163, 184, 0.35) !important;
+        border-color: rgba(148, 163, 184, 0.4) !important;
     }}
     .stButton > button, .stDownloadButton > button {{
         background: linear-gradient(180deg, #4b5563, #1f2937) !important;
         color: #ffffff !important;
-        border: 1px solid rgba(203, 213, 225, 0.35) !important;
+        border: 1px solid rgba(203, 213, 225, 0.4) !important;
     }}
 </style>
-<div class="ag-gear ag-g1"></div>
-<div class="ag-gear ag-g2"></div>
-<div class="ag-gear ag-g3"></div>
-<div class="ag-gear ag-g4"></div>
+<div class="ag-gear-css ag-g-tl"></div>
+<div class="ag-gear-css ag-g-tr"></div>
+<div class="ag-gear-css ag-g-bl"></div>
+<div class="ag-gear-css ag-g-br"></div>
 """, unsafe_allow_html=True)
 
 init_db()
 st.title("AutoGesto CRM (Local)")
 
 df_c = query_df("SELECT * FROM clientes ORDER BY id DESC")
-df_t = query_df("""SELECT t.id, t.fecha, c.nombre AS cliente, c.vehiculo, c.matricula,
-                   t.servicio, t.estado, t.costo, t.notas
+df_t = query_df("""SELECT t.id, t.cliente_id, t.fecha, c.nombre AS cliente, c.telefono,
+                   c.vehiculo, c.matricula, t.servicio, t.estado, t.costo, t.pagado,
+                   (COALESCE(t.costo,0) - COALESCE(t.pagado,0)) AS saldo,
+                   t.metodo_pago, t.proxima_visita, t.notas
                    FROM tickets t JOIN clientes c ON t.cliente_id = c.id ORDER BY t.id DESC""")
+df_r = query_df("SELECT * FROM repuestos ORDER BY nombre ASC")
+df_s = query_df("""SELECT s.id, s.cliente_id, c.nombre AS cliente, c.telefono, c.matricula,
+                   s.fecha_programada, s.canal, s.motivo, s.estado
+                   FROM seguimientos s JOIN clientes c ON s.cliente_id = c.id
+                   ORDER BY s.estado DESC, s.fecha_programada ASC""")
 
-tab1, tab2, tab3, tab4 = st.tabs(["Dashboard", "Clientes", "Tickets", "Excel"])
+hoy_str = str(datetime.date.today())
+pend_seg = df_s[df_s["estado"] == "Pendiente"] if not df_s.empty else pd.DataFrame()
+vencidos = int((pend_seg["fecha_programada"] <= hoy_str).sum()) if not pend_seg.empty else 0
+
+tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+    "Dashboard", "Clientes", "Tickets", "CRM Seguimiento", "Repuestos", "Excel / Backup"
+])
 
 with tab1:
-    m1, m2, m3 = st.columns(3)
+    m1, m2, m3, m4, m5 = st.columns(5)
+    total_fact = float(df_t["costo"].sum()) if not df_t.empty else 0.0
+    total_cob = float(df_t["pagado"].sum()) if not df_t.empty else 0.0
+    total_saldo = float(df_t["saldo"].sum()) if not df_t.empty else 0.0
     m1.metric("Clientes", len(df_c))
     m2.metric("Tickets", len(df_t))
-    m3.metric("Total", f"${df_t['costo'].sum() if not df_t.empty else 0:,.2f}")
+    m3.metric("Facturado", f"${total_fact:,.2f}")
+    m4.metric("Cobrado", f"${total_cob:,.2f}")
+    m5.metric("Saldo Pendiente", f"${total_saldo:,.2f}", delta=f"{vencidos} seguimientos hoy/venc." if vencidos else None, delta_color="inverse")
+
     if not df_t.empty:
-        fig = px.pie(
-            df_t,
-            names="estado",
-            title="Tickets por estado",
-            color_discrete_sequence=["#e2e8f0", "#94a3b8", "#64748b", "#334155"],
-        )
-        fig.update_layout(
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-            font_color="#f1f5f9",
-        )
-        st.plotly_chart(fig, use_container_width=True)
+        c_izq, c_der = st.columns(2)
+        with c_izq:
+            fig = px.pie(df_t, names="estado", title="Tickets por estado",
+                         color_discrete_sequence=["#e2e8f0", "#94a3b8", "#64748b", "#334155"])
+            fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font_color="#f1f5f9")
+            st.plotly_chart(fig, use_container_width=True)
+        with c_der:
+            fig2 = px.bar(df_t.groupby("metodo_pago", as_index=False)["pagado"].sum(),
+                          x="metodo_pago", y="pagado", title="Cobrado por método de pago",
+                          color_discrete_sequence=["#94a3b8"])
+            fig2.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font_color="#f1f5f9")
+            st.plotly_chart(fig2, use_container_width=True)
+
+    if not pend_seg.empty:
+        st.subheader("Seguimientos pendientes")
+        st.dataframe(pend_seg[["id", "fecha_programada", "cliente", "telefono", "matricula", "canal", "motivo"]],
+                     use_container_width=True, hide_index=True)
 
 with tab2:
     with st.form("fc", clear_on_submit=True):
-        nombre = st.text_input("Nombre*")
-        tel = st.text_input("Teléfono")
-        veh = st.text_input("Vehículo")
-        mat = st.text_input("Matrícula*")
-        km = st.number_input("Km", 0, step=1000)
-        if st.form_submit_button("Guardar"):
-            try:
-                conn = sqlite3.connect(DB_PATH)
-                conn.execute("INSERT INTO clientes (nombre,telefono,vehiculo,matricula,kilometraje) VALUES (?,?,?,?,?)",
-                             (nombre, tel, veh, mat.upper().strip(), int(km)))
-                conn.commit(); conn.close(); st.rerun()
-            except Exception as e:
-                st.error(str(e))
-    st.dataframe(df_c, use_container_width=True, hide_index=True)
+        st.subheader("Nuevo cliente")
+        a, b, c_col = st.columns(3)
+        nombre = a.text_input("Nombre*")
+        tel = b.text_input("Teléfono")
+        email = c_col.text_input("Email")
+        d, e, f_col = st.columns(3)
+        veh = d.text_input("Vehículo")
+        mat = e.text_input("Matrícula*")
+        km = f_col.number_input("Km", 0, step=1000)
+        notas_c = st.text_area("Notas del cliente")
+        if st.form_submit_button("Guardar cliente"):
+            if not nombre.strip() or not mat.strip():
+                st.warning("Nombre y matrícula son obligatorios.")
+            else:
+                try:
+                    conn = get_conn()
+                    conn.execute(
+                        "INSERT INTO clientes (nombre,telefono,email,vehiculo,matricula,kilometraje,notas,creado_en) VALUES (?,?,?,?,?,?,?,?)",
+                        (nombre.strip(), tel.strip(), email.strip(), veh.strip(), mat.upper().strip(), int(km), notas_c.strip(), hoy_str)
+                    )
+                    conn.commit(); conn.close(); st.rerun()
+                except Exception as ex:
+                    st.error(str(ex))
+
+    buscar_c = st.text_input("Buscar cliente (nombre, matrícula, vehículo o teléfono)")
+    vista_c = df_c.copy()
+    if buscar_c.strip():
+        q = buscar_c.strip().lower()
+        mask = vista_c.apply(lambda r: q in " ".join(str(x).lower() for x in r.values), axis=1)
+        vista_c = vista_c[mask]
+    st.dataframe(vista_c, use_container_width=True, hide_index=True)
+
+    if not df_c.empty:
+        st.subheader("Editar o eliminar cliente")
+        c_map = {f"#{r['id']} - {r['nombre']} ({r['matricula']})": int(r["id"]) for _, r in df_c.iterrows()}
+        sel_c_lbl = st.selectbox("Seleccionar cliente", list(c_map.keys()), key="sel_c_edit")
+        cid_sel = c_map[sel_c_lbl]
+        fila_c = df_c[df_c["id"] == cid_sel].iloc[0]
+
+        with st.form("fc_edit"):
+            e1, e2, e3 = st.columns(3)
+            enom = e1.text_input("Nombre", value=str(fila_c["nombre"] or ""))
+            etel = e2.text_input("Teléfono", value=str(fila_c["telefono"] or ""))
+            eema = e3.text_input("Email", value=str(fila_c["email"] or ""))
+            e4, e5, e6 = st.columns(3)
+            eveh = e4.text_input("Vehículo", value=str(fila_c["vehiculo"] or ""))
+            emat = e5.text_input("Matrícula", value=str(fila_c["matricula"] or ""))
+            ekm = e6.number_input("Km", min_value=0, value=int(fila_c["kilometraje"] or 0), step=1000)
+            enot = st.text_area("Notas", value=str(fila_c["notas"] or ""))
+            col_upd, col_del = st.columns(2)
+            if col_upd.form_submit_button("Actualizar cliente"):
+                try:
+                    conn = get_conn()
+                    conn.execute(
+                        "UPDATE clientes SET nombre=?,telefono=?,email=?,vehiculo=?,matricula=?,kilometraje=?,notas=? WHERE id=?",
+                        (enom.strip(), etel.strip(), eema.strip(), eveh.strip(), emat.upper().strip(), int(ekm), enot.strip(), cid_sel)
+                    )
+                    conn.commit(); conn.close(); st.rerun()
+                except Exception as ex:
+                    st.error(str(ex))
+            if col_del.form_submit_button("Eliminar cliente"):
+                try:
+                    conn = get_conn()
+                    conn.execute("DELETE FROM clientes WHERE id=?", (cid_sel,))
+                    conn.commit(); conn.close(); st.rerun()
+                except sqlite3.IntegrityError:
+                    st.error("No se puede eliminar: tiene tickets o seguimientos asociados.")
+
+        hist_t = df_t[df_t["cliente_id"] == cid_sel] if not df_t.empty else pd.DataFrame()
+        if not hist_t.empty:
+            st.caption("Historial de tickets de este cliente")
+            st.dataframe(hist_t[["id", "fecha", "servicio", "estado", "costo", "pagado", "saldo"]], use_container_width=True, hide_index=True)
 
 with tab3:
     if df_c.empty:
-        st.info("Primero carga un cliente.")
+        st.info("Primero carga un cliente en la pestaña Clientes.")
     else:
-        opts = {f"{r['nombre']} - {r['matricula']}": int(r["id"]) for _, r in df_c.iterrows()}
+        opts_c = {f"{r['nombre']} - {r['matricula']}": int(r["id"]) for _, r in df_c.iterrows()}
         with st.form("ft", clear_on_submit=True):
-            cli = st.selectbox("Cliente", list(opts.keys()))
-            fec = st.date_input("Fecha", value=datetime.date.today())
-            srv = st.text_input("Servicio*")
-            est = st.selectbox("Estado", ["Abierto", "En proceso", "Listo", "Entregado"])
-            cos = st.number_input("Costo", 0.0, step=10.0)
-            nots = st.text_area("Notas")
+            st.subheader("Nueva orden / ticket")
+            t1, t2, t3 = st.columns(3)
+            cli = t1.selectbox("Cliente", list(opts_c.keys()))
+            fec = t2.date_input("Fecha", value=datetime.date.today())
+            est = t3.selectbox("Estado", ["Abierto", "En proceso", "Listo", "Entregado"])
+            t4, t5, t6, t7 = st.columns(4)
+            srv = t4.text_input("Servicio*")
+            cos = t5.number_input("Costo total", 0.0, step=10.0)
+            pag = t6.number_input("Pagado / seña", 0.0, step=10.0)
+            mpago = t7.selectbox("Método de pago", ["Efectivo", "Transferencia", "Tarjeta", "Mixto"])
+            prox = st.date_input("Próxima visita / recordatorio (opcional)", value=None)
+            nots = st.text_area("Notas técnicas")
             if st.form_submit_button("Crear ticket"):
-                conn = sqlite3.connect(DB_PATH)
-                conn.execute("INSERT INTO tickets (cliente_id,fecha,servicio,estado,costo,notas) VALUES (?,?,?,?,?,?)",
-                             (opts[cli], str(fec), srv, est, float(cos), nots))
-                conn.commit(); conn.close(); st.rerun()
-        st.dataframe(df_t, use_container_width=True, hide_index=True)
+                if not srv.strip():
+                    st.warning("Indica el servicio.")
+                else:
+                    conn = get_conn()
+                    prox_str = str(prox) if prox else ""
+                    conn.execute(
+                        "INSERT INTO tickets (cliente_id,fecha,servicio,estado,costo,pagado,metodo_pago,proxima_visita,notas) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (opts_c[cli], str(fec), srv.strip(), est, float(cos), float(pag), mpago, prox_str, nots.strip())
+                    )
+                    if prox:
+                        conn.execute(
+                            "INSERT INTO seguimientos (cliente_id,fecha_programada,canal,motivo,estado) VALUES (?,?,?,?,?)",
+                            (opts_c[cli], prox_str, "WhatsApp", f"Control post-servicio: {srv.strip()}", "Pendiente")
+                        )
+                    conn.commit(); conn.close(); st.rerun()
+
+        buscar_t = st.text_input("Buscar ticket (cliente, matrícula o servicio)")
+        vista_t = df_t.copy()
+        if buscar_t.strip():
+            q = buscar_t.strip().lower()
+            mask = vista_t.apply(lambda r: q in " ".join(str(x).lower() for x in r.values), axis=1)
+            vista_t = vista_t[mask]
+        st.dataframe(vista_t[["id", "fecha", "cliente", "matricula", "servicio", "estado", "costo", "pagado", "saldo", "metodo_pago", "proxima_visita"]],
+                     use_container_width=True, hide_index=True)
+
         if not df_t.empty:
-            tid = st.selectbox("PDF Ticket", df_t["id"].tolist())
+            st.subheader("Gestionar ticket / PDF")
+            tid = st.selectbox("Ticket", df_t["id"].tolist(), format_func=lambda x: f"#{int(x):05d}")
             fila = df_t[df_t["id"] == tid].iloc[0]
-            st.download_button("Bajar PDF", pdf_ticket(fila), f"ticket_{int(tid):05d}.pdf", "application/pdf")
+            with st.form("ft_edit"):
+                u1, u2, u3, u4 = st.columns(4)
+                uest = u1.selectbox("Estado", ["Abierto", "En proceso", "Listo", "Entregado"],
+                                    index=["Abierto", "En proceso", "Listo", "Entregado"].index(fila["estado"]) if fila["estado"] in ["Abierto", "En proceso", "Listo", "Entregado"] else 0)
+                ucos = u2.number_input("Costo", 0.0, value=float(fila["costo"] or 0), step=10.0)
+                upag = u3.number_input("Pagado", 0.0, value=float(fila["pagado"] or 0), step=10.0)
+                ump = u4.selectbox("Método", ["Efectivo", "Transferencia", "Tarjeta", "Mixto"],
+                                   index=["Efectivo", "Transferencia", "Tarjeta", "Mixto"].index(fila["metodo_pago"]) if fila["metodo_pago"] in ["Efectivo", "Transferencia", "Tarjeta", "Mixto"] else 0)
+                unot = st.text_area("Notas", value=str(fila["notas"] or ""))
+                c_save, c_rm = st.columns(2)
+                if c_save.form_submit_button("Guardar cambios"):
+                    conn = get_conn()
+                    conn.execute("UPDATE tickets SET estado=?,costo=?,pagado=?,metodo_pago=?,notas=? WHERE id=?",
+                                 (uest, float(ucos), float(upag), ump, unot.strip(), int(tid)))
+                    conn.commit(); conn.close(); st.rerun()
+                if c_rm.form_submit_button("Eliminar ticket"):
+                    conn = get_conn()
+                    conn.execute("DELETE FROM tickets WHERE id=?", (int(tid),))
+                    conn.commit(); conn.close(); st.rerun()
+
+            st.download_button("Bajar PDF de orden", pdf_ticket(fila.to_dict()), f"orden_{int(tid):05d}.pdf", "application/pdf")
 
 with tab4:
-    st.download_button("Bajar Excel", excel_bytes(df_c, df_t), "autogesto.xlsx",
-                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    if df_c.empty:
+        st.info("Carga un cliente para agendar seguimientos.")
+    else:
+        opts_c = {f"{r['nombre']} - {r['matricula']}": int(r["id"]) for _, r in df_c.iterrows()}
+        with st.form("fs", clear_on_submit=True):
+            s1, s2, s3 = st.columns(3)
+            s_cli = s1.selectbox("Cliente", list(opts_c.keys()), key="s_cli")
+            s_fec = s2.date_input("Fecha programada", value=datetime.date.today() + datetime.timedelta(days=7))
+            s_can = s3.selectbox("Canal", ["WhatsApp", "Llamada", "Email", "Presencial"])
+            s_mot = st.text_input("Motivo*")
+            if st.form_submit_button("Agendar seguimiento"):
+                if s_mot.strip():
+                    conn = get_conn()
+                    conn.execute("INSERT INTO seguimientos (cliente_id,fecha_programada,canal,motivo,estado) VALUES (?,?,?,?,?)",
+                                 (opts_c[s_cli], str(s_fec), s_can, s_mot.strip(), "Pendiente"))
+                    conn.commit(); conn.close(); st.rerun()
+
+        st.dataframe(df_s, use_container_width=True, hide_index=True)
+        if not df_s.empty:
+            sid = st.selectbox("Marcar seguimiento", df_s["id"].tolist(), format_func=lambda x: f"Seg #{int(x)}")
+            b1, b2 = st.columns(2)
+            if b1.button("Marcar completado"):
+                conn = get_conn()
+                conn.execute("UPDATE seguimientos SET estado='Completado' WHERE id=?", (int(sid),))
+                conn.commit(); conn.close(); st.rerun()
+            if b2.button("Borrar seguimiento"):
+                conn = get_conn()
+                conn.execute("DELETE FROM seguimientos WHERE id=?", (int(sid),))
+                conn.commit(); conn.close(); st.rerun()
+
+with tab5:
+    with st.form("fr", clear_on_submit=True):
+        r1, r2, r3, r4 = st.columns(4)
+        cod = r1.text_input("Código*")
+        nom_r = r2.text_input("Repuesto / insumo*")
+        stk = r3.number_input("Stock", 0, step=1)
+        pre = r4.number_input("Precio unitario", 0.0, step=5.0)
+        if st.form_submit_button("Guardar repuesto"):
+            if cod.strip() and nom_r.strip():
+                try:
+                    conn = get_conn()
+                    conn.execute("INSERT INTO repuestos (codigo,nombre,stock,precio) VALUES (?,?,?,?)",
+                                 (cod.strip().upper(), nom_r.strip(), int(stk), float(pre)))
+                    conn.commit(); conn.close(); st.rerun()
+                except Exception as ex:
+                    st.error(str(ex))
+    st.dataframe(df_r, use_container_width=True, hide_index=True)
+    if not df_r.empty:
+        rid = st.selectbox("Ajustar stock", df_r["id"].tolist(), format_func=lambda x: f"ID {int(x)}")
+        delta = st.number_input("Cambio (+/-)", value=0, step=1)
+        if st.button("Aplicar ajuste"):
+            conn = get_conn()
+            conn.execute("UPDATE repuestos SET stock = MAX(0, stock + ?) WHERE id=?", (int(delta), int(rid)))
+            conn.commit(); conn.close(); st.rerun()
+
+with tab6:
+    st.download_button(
+        "Bajar Excel completo (5 hojas)",
+        excel_bytes(df_c, df_t, df_r, df_s),
+        f"autogesto_backup_{hoy_str}.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    if os.path.exists(DB_PATH):
+        with open(DB_PATH, "rb") as f:
+            st.download_button("Bajar copia de base SQLite (.db)", f.read(), f"autogesto_{hoy_str}.db", "application/octet-stream")
