@@ -268,18 +268,24 @@ st.markdown(f"""
     input, textarea, [data-baseweb="select"] > div {{
         background-color: #0d1015 !important;
         color: #39ff14 !important;
+        -webkit-text-fill-color: #39ff14 !important;
         border-color: rgba(148, 163, 184, 0.4) !important;
     }}
     input::placeholder, textarea::placeholder {{
         color: #39ff14 !important;
-        opacity: 0.85 !important;
+        -webkit-text-fill-color: #39ff14 !important;
+        opacity: 0.9 !important;
     }}
-    [data-testid="stWidgetLabel"] p,
-    [data-testid="stWidgetLabel"] label,
+    [data-testid="stWidgetLabel"],
+    [data-testid="stWidgetLabel"] *,
     [data-testid="stCaptionContainer"],
-    .stCheckbox label span,
-    .stSelectbox label p {{
+    [data-testid="stCaptionContainer"] *,
+    .stCheckbox label,
+    .stCheckbox label *,
+    .stSelectbox label,
+    .stSelectbox label * {{
         color: #39ff14 !important;
+        -webkit-text-fill-color: #39ff14 !important;
     }}
     .stButton > button, .stDownloadButton > button {{
         background: linear-gradient(180deg, #4b5563, #1f2937) !important;
