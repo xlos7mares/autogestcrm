@@ -265,7 +265,13 @@ st.markdown(f"""
         border-radius: 10px;
         padding: 20px;
     }}
-    [data-testid="stTextInput"] input,
+
+
+     /* ===================================================================== */
+    /* INICIO: BLOQUE DE COLORES DE TEXTOS, FORMULARIOS Y BOTONES            */
+    /* ===================================================================== */
+    
+ [data-testid="stTextInput"] input,
     [data-testid="stTextArea"] textarea,
     [data-testid="stNumberInput"] input,
     input, textarea, [data-baseweb="select"] > div {{
@@ -275,30 +281,66 @@ st.markdown(f"""
         caret-color: #ffffff !important;
         border-color: rgba(203, 213, 225, 0.55) !important;
     }}
+
+    /* Placeholders (Ej: SAA1001, Corolla...) en blanco suave legible */
     [data-testid="stTextInput"] input::placeholder,
     [data-testid="stTextArea"] textarea::placeholder,
     input::placeholder, textarea::placeholder {{
-        color: #e2e8f0 !important;
-        -webkit-text-fill-color: #e2e8f0 !important;
-        opacity: 1 !important;
+        color: #cbd5e1 !important;
+        -webkit-text-fill-color: #cbd5e1 !important;
+        opacity: 0.85 !important;
     }}
+
+    /* Etiquetas de todos los campos (Nombre*, Teléfono, Vehículo, etc.) en blanco puro */
+    label,
+    label p,
+    label span,
     [data-testid="stWidgetLabel"],
-    [data-testid="stWidgetLabel"] *,
+    [data-testid="stWidgetLabel"] p,
+    [data-testid="stWidgetLabel"] span,
+    [data-testid="stWidgetLabel"] div,
     [data-testid="stCaptionContainer"],
     [data-testid="stCaptionContainer"] *,
     .stCheckbox label,
     .stCheckbox label *,
     .stSelectbox label,
     .stSelectbox label *,
-    h2, h3, .stMarkdown, .stMarkdown p {{
+    .stDateInput label,
+    .stDateInput label *,
+    .stNumberInput label,
+    .stNumberInput label *,
+    .stTextInput label,
+    .stTextInput label *,
+    .stTextArea label,
+    .stTextArea label *,
+    h2, h3, .stMarkdown, .stMarkdown p, .stMarkdown div {{
         color: #ffffff !important;
         -webkit-text-fill-color: #ffffff !important;
+        opacity: 1 !important;
     }}
+
+    /* Botones + y - del campo Km */
+    [data-testid="stNumberInput"] button {{
+        background-color: #1e293b !important;
+        color: #ffffff !important;
+        border-color: rgba(203, 213, 225, 0.4) !important;
+    }}
+    [data-testid="stNumberInput"] button svg {{
+        fill: #ffffff !important;
+    }}
+
+    /* Botones principales y de descarga */
     .stButton > button, .stDownloadButton > button {{
         background: linear-gradient(180deg, #4b5563, #1f2937) !important;
         color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
         border: 1px solid rgba(203, 213, 225, 0.4) !important;
     }}
+
+ /* ===================================================================== */
+    /* FIN: BLOQUE DE COLORES DE TEXTOS, FORMULARIOS Y BOTONES               */
+    /* ===================================================================== */
+
 </style>
 <div class="ag-gear-css ag-g-tl"></div>
 <div class="ag-gear-css ag-g-tr"></div>
