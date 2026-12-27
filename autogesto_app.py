@@ -265,16 +265,21 @@ st.markdown(f"""
         border-radius: 10px;
         padding: 20px;
     }}
+    [data-testid="stTextInput"] input,
+    [data-testid="stTextArea"] textarea,
     input, textarea, [data-baseweb="select"] > div {{
         background-color: #0d1015 !important;
         color: #39ff14 !important;
         -webkit-text-fill-color: #39ff14 !important;
+        caret-color: #39ff14 !important;
         border-color: rgba(148, 163, 184, 0.4) !important;
     }}
+    [data-testid="stTextInput"] input::placeholder,
+    [data-testid="stTextArea"] textarea::placeholder,
     input::placeholder, textarea::placeholder {{
         color: #39ff14 !important;
         -webkit-text-fill-color: #39ff14 !important;
-        opacity: 0.9 !important;
+        opacity: 1 !important;
     }}
     [data-testid="stWidgetLabel"],
     [data-testid="stWidgetLabel"] *,
@@ -322,9 +327,16 @@ vencidos = int((pend_seg["fecha_programada"] <= hoy_str).sum()) if not pend_seg.
 if "mostrar_deudores" not in st.session_state:
     st.session_state.mostrar_deudores = False
 
+st.markdown(
+    "<div style='color:#39ff14;-webkit-text-fill-color:#39ff14;font-weight:600;margin-bottom:4px;'>"
+    "Buscar en todo el CRM (nombre, matrícula, teléfono, servicio, repuesto o nota)"
+    "</div>",
+    unsafe_allow_html=True,
+)
 busqueda_global = st.text_input(
-    "Buscar en todo el CRM (nombre, matrícula, teléfono, servicio, repuesto o nota)",
-    placeholder="Ej: SAA1001, Corolla, freno, Juan..."
+    "Buscar en todo el CRM",
+    placeholder="Ej: SAA1001, Corolla, freno, Juan...",
+    label_visibility="collapsed",
 )
 if busqueda_global.strip():
     q = busqueda_global.strip().lower()
