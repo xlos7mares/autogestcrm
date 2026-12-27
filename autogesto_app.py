@@ -124,18 +124,16 @@ def pdf_ticket(row):
     return bytes(pdf.output())
 
 def build_deudores_df(df_t):
+    cols = [
+        "cliente_id", "cliente", "telefono", "matricula",
+        "tickets_pendientes", "facturado", "cobrado", "saldo_pendiente"
+    ]
     if df_t.empty:
-        return pd.DataFrame(columns=[
-            "cliente_id", "cliente", "telefono", "matricula",
-            "tickets_pendientes", "facturado", "cobrado", "saldo_pendiente"
-        ])
+        return pd.DataFrame(columns=cols)
     pend = df_t[df_t["saldo"] > 0.009].copy()
     if pend.empty:
-        return pd.DataFrame(columns=[
-            "cliente_id", "cliente", "telefono", "matricula",
-            "tickets_pendientes", "facturado", "cobrado", "saldo_pendiente"
-        ])
-    grouped = (
+        return pd.DataFrame(columns=cols)
+    return (
         pend.groupby(["cliente_id", "cliente", "telefono", "matricula"], as_index=False)
         .agg(
             tickets_pendientes=("id", "count"),
@@ -145,7 +143,6 @@ def build_deudores_df(df_t):
         )
         .sort_values("saldo_pendiente", ascending=False)
     )
-    return grouped
 
 def excel_bytes(df_c, df_t, df_r, df_s, df_d):
     out = io.BytesIO()
@@ -305,6 +302,9 @@ hoy_str = str(datetime.date.today())
 pend_seg = df_s[df_s["estado"] == "Pendiente"] if not df_s.empty else pd.DataFrame()
 vencidos = int((pend_seg["fecha_programada"] <= hoy_str).sum()) if not pend_seg.empty else 0
 
+if "mostrar_deudores" not in st.session_state:
+    st.session_state.mostrar_deudores = False
+
 busqueda_global = st.text_input(
     "Buscar en todo el CRM (nombre, matrícula, teléfono, servicio, repuesto o nota)",
     placeholder="Ej: SAA1001, Corolla, freno, Juan..."
@@ -338,29 +338,35 @@ tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
 ])
 
 with tab1:
-    m1, m2, m3, m4, m5, m6 = st.columns(6)
+    m1, m2, m3, m4, m5 = st.columns(5)
     total_fact = float(df_t["costo"].sum()) if not df_t.empty else 0.0
     total_cob = float(df_t["pagado"].sum()) if not df_t.empty else 0.0
     total_saldo = float(df_t["saldo"].sum()) if not df_t.empty else 0.0
-    tickets_deben = int((df_t["saldo"] > 0.009).sum()) if not df_t.empty else 0
-    clientes_deben = len(df_d)
     m1.metric("Clientes", len(df_c))
     m2.metric("Tickets", len(df_t))
     m3.metric("Facturado", f"${total_fact:,.2f}")
     m4.metric("Cobrado", f"${total_cob:,.2f}")
     m5.metric("Saldo Pendiente", f"${total_saldo:,.2f}", delta=f"{vencidos} seg. hoy/venc." if vencidos else None, delta_color="inverse")
-    m6.metric("Deudores", f"{clientes_deben} cli.", delta=f"{tickets_deben} tickets" if tickets_deben else None, delta_color="off")
 
-    st.subheader("Quiénes deben y cuánto")
-    if df_d.empty:
-        st.success("No hay saldos pendientes.")
-    else:
-        buscar_d = st.text_input("Filtrar deudores (nombre, matrícula o teléfono)", key="buscar_d")
-        vista_d = df_d.copy()
-        if buscar_d.strip():
-            qd = buscar_d.strip().lower()
-            vista_d = vista_d[vista_d.apply(lambda r: qd in " ".join(str(x).lower() for x in r.values), axis=1)]
-        st.dataframe(vista_d, use_container_width=True, hide_index=True)
+    b_col, info_col = st.columns([1, 3])
+    if b_col.button("Listar deudores actuales"):
+        st.session_state.mostrar_deudores = not st.session_state.mostrar_deudores
+
+    if st.session_state.mostrar_deudores:
+        if df_d.empty:
+            info_col.success("No hay deudores actuales.")
+        else:
+            tickets_deben = int((df_t["saldo"] > 0.009).sum())
+            info_col.warning(
+                f"Deudores actuales: {len(df_d)} clientes | "
+                f"{tickets_deben} tickets con saldo | "
+                f"Total a cobrar: ${df_d['saldo_pendiente'].sum():,.2f}"
+            )
+        with st.expander("Deudores actuales", expanded=True):
+            if df_d.empty:
+                st.info("Todo al día, sin saldos pendientes.")
+            else:
+                st.dataframe(df_d, use_container_width=True, hide_index=True)
 
     if not df_t.empty:
         c_izq, c_der = st.columns(2)
