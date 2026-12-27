@@ -65,7 +65,6 @@ def init_db():
         FOREIGN KEY (cliente_id) REFERENCES clientes(id)
     )""")
 
-    # Migración segura si ya existía una DB de versiones anteriores
     for col, ddl in [
         ("email", "ALTER TABLE clientes ADD COLUMN email TEXT DEFAULT ''"),
         ("notas", "ALTER TABLE clientes ADD COLUMN notas TEXT DEFAULT ''"),
@@ -124,7 +123,31 @@ def pdf_ticket(row):
     pdf.cell(0, 8, _safe_pdf_text(f"Total: ${costo:,.2f}  |  Pagado: ${pagado:,.2f}  |  Saldo: ${saldo:,.2f}"), ln=True)
     return bytes(pdf.output())
 
-def excel_bytes(df_c, df_t, df_r, df_s):
+def build_deudores_df(df_t):
+    if df_t.empty:
+        return pd.DataFrame(columns=[
+            "cliente_id", "cliente", "telefono", "matricula",
+            "tickets_pendientes", "facturado", "cobrado", "saldo_pendiente"
+        ])
+    pend = df_t[df_t["saldo"] > 0.009].copy()
+    if pend.empty:
+        return pd.DataFrame(columns=[
+            "cliente_id", "cliente", "telefono", "matricula",
+            "tickets_pendientes", "facturado", "cobrado", "saldo_pendiente"
+        ])
+    grouped = (
+        pend.groupby(["cliente_id", "cliente", "telefono", "matricula"], as_index=False)
+        .agg(
+            tickets_pendientes=("id", "count"),
+            facturado=("costo", "sum"),
+            cobrado=("pagado", "sum"),
+            saldo_pendiente=("saldo", "sum"),
+        )
+        .sort_values("saldo_pendiente", ascending=False)
+    )
+    return grouped
+
+def excel_bytes(df_c, df_t, df_r, df_s, df_d):
     out = io.BytesIO()
     resumen = pd.DataFrame([{
         "clientes": len(df_c),
@@ -132,10 +155,12 @@ def excel_bytes(df_c, df_t, df_r, df_s):
         "facturacion_total": float(df_t["costo"].sum()) if not df_t.empty else 0.0,
         "cobrado_total": float(df_t["pagado"].sum()) if not df_t.empty else 0.0,
         "saldo_pendiente": float(df_t["saldo"].sum()) if not df_t.empty else 0.0,
+        "clientes_deudores": len(df_d),
         "seguimientos_pendientes": int((df_s["estado"] == "Pendiente").sum()) if not df_s.empty else 0,
     }])
     with pd.ExcelWriter(out, engine="openpyxl") as w:
         resumen.to_excel(w, index=False, sheet_name="Resumen")
+        df_d.to_excel(w, index=False, sheet_name="Deudores")
         df_t.to_excel(w, index=False, sheet_name="Tickets")
         df_c.to_excel(w, index=False, sheet_name="Clientes")
         df_r.to_excel(w, index=False, sheet_name="Repuestos")
@@ -275,24 +300,67 @@ df_s = query_df("""SELECT s.id, s.cliente_id, c.nombre AS cliente, c.telefono, c
                    FROM seguimientos s JOIN clientes c ON s.cliente_id = c.id
                    ORDER BY s.estado DESC, s.fecha_programada ASC""")
 
+df_d = build_deudores_df(df_t)
 hoy_str = str(datetime.date.today())
 pend_seg = df_s[df_s["estado"] == "Pendiente"] if not df_s.empty else pd.DataFrame()
 vencidos = int((pend_seg["fecha_programada"] <= hoy_str).sum()) if not pend_seg.empty else 0
+
+busqueda_global = st.text_input(
+    "Buscar en todo el CRM (nombre, matrícula, teléfono, servicio, repuesto o nota)",
+    placeholder="Ej: SAA1001, Corolla, freno, Juan..."
+)
+if busqueda_global.strip():
+    q = busqueda_global.strip().lower()
+    def _filtrar(df):
+        if df.empty:
+            return df
+        return df[df.apply(lambda r: q in " ".join(str(x).lower() for x in r.values), axis=1)]
+
+    with st.expander(f"Resultados para «{busqueda_global.strip()}»", expanded=True):
+        rc, rt, rr, rs = _filtrar(df_c), _filtrar(df_t), _filtrar(df_r), _filtrar(df_s)
+        if rc.empty and rt.empty and rr.empty and rs.empty:
+            st.info("No se encontraron coincidencias.")
+        if not rc.empty:
+            st.caption(f"Clientes ({len(rc)})")
+            st.dataframe(rc, use_container_width=True, hide_index=True)
+        if not rt.empty:
+            st.caption(f"Tickets ({len(rt)})")
+            st.dataframe(rt[["id", "fecha", "cliente", "matricula", "servicio", "estado", "costo", "pagado", "saldo"]], use_container_width=True, hide_index=True)
+        if not rr.empty:
+            st.caption(f"Repuestos ({len(rr)})")
+            st.dataframe(rr, use_container_width=True, hide_index=True)
+        if not rs.empty:
+            st.caption(f"Seguimientos ({len(rs)})")
+            st.dataframe(rs, use_container_width=True, hide_index=True)
 
 tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "Dashboard", "Clientes", "Tickets", "CRM Seguimiento", "Repuestos", "Excel / Backup"
 ])
 
 with tab1:
-    m1, m2, m3, m4, m5 = st.columns(5)
+    m1, m2, m3, m4, m5, m6 = st.columns(6)
     total_fact = float(df_t["costo"].sum()) if not df_t.empty else 0.0
     total_cob = float(df_t["pagado"].sum()) if not df_t.empty else 0.0
     total_saldo = float(df_t["saldo"].sum()) if not df_t.empty else 0.0
+    tickets_deben = int((df_t["saldo"] > 0.009).sum()) if not df_t.empty else 0
+    clientes_deben = len(df_d)
     m1.metric("Clientes", len(df_c))
     m2.metric("Tickets", len(df_t))
     m3.metric("Facturado", f"${total_fact:,.2f}")
     m4.metric("Cobrado", f"${total_cob:,.2f}")
-    m5.metric("Saldo Pendiente", f"${total_saldo:,.2f}", delta=f"{vencidos} seguimientos hoy/venc." if vencidos else None, delta_color="inverse")
+    m5.metric("Saldo Pendiente", f"${total_saldo:,.2f}", delta=f"{vencidos} seg. hoy/venc." if vencidos else None, delta_color="inverse")
+    m6.metric("Deudores", f"{clientes_deben} cli.", delta=f"{tickets_deben} tickets" if tickets_deben else None, delta_color="off")
+
+    st.subheader("Quiénes deben y cuánto")
+    if df_d.empty:
+        st.success("No hay saldos pendientes.")
+    else:
+        buscar_d = st.text_input("Filtrar deudores (nombre, matrícula o teléfono)", key="buscar_d")
+        vista_d = df_d.copy()
+        if buscar_d.strip():
+            qd = buscar_d.strip().lower()
+            vista_d = vista_d[vista_d.apply(lambda r: qd in " ".join(str(x).lower() for x in r.values), axis=1)]
+        st.dataframe(vista_d, use_container_width=True, hide_index=True)
 
     if not df_t.empty:
         c_izq, c_der = st.columns(2)
@@ -424,11 +492,19 @@ with tab3:
                     conn.commit(); conn.close(); st.rerun()
 
         buscar_t = st.text_input("Buscar ticket (cliente, matrícula o servicio)")
+        solo_deben = st.checkbox("Mostrar solo tickets con saldo pendiente (deben)")
         vista_t = df_t.copy()
         if buscar_t.strip():
             q = buscar_t.strip().lower()
             mask = vista_t.apply(lambda r: q in " ".join(str(x).lower() for x in r.values), axis=1)
             vista_t = vista_t[mask]
+        if solo_deben and not vista_t.empty:
+            vista_t = vista_t[vista_t["saldo"] > 0.009]
+            st.caption(
+                f"Tickets con saldo: {len(vista_t)}  |  "
+                f"Clientes distintos: {vista_t['cliente_id'].nunique()}  |  "
+                f"Total a cobrar: ${vista_t['saldo'].sum():,.2f}"
+            )
         st.dataframe(vista_t[["id", "fecha", "cliente", "matricula", "servicio", "estado", "costo", "pagado", "saldo", "metodo_pago", "proxima_visita"]],
                      use_container_width=True, hide_index=True)
 
@@ -516,8 +592,8 @@ with tab5:
 
 with tab6:
     st.download_button(
-        "Bajar Excel completo (5 hojas)",
-        excel_bytes(df_c, df_t, df_r, df_s),
+        "Bajar Excel completo (6 hojas)",
+        excel_bytes(df_c, df_t, df_r, df_s, df_d),
         f"autogesto_backup_{hoy_str}.xlsx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
