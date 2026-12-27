@@ -191,7 +191,7 @@ st.markdown(f"""
                 rgba(0, 0, 0, 0.18) 6px
             ),
             linear-gradient(135deg, #252b35 0%, #14181f 48%, #202630 100%) !important;
-        color: #f8fafc !important;
+        color: #ffffff !important;
     }}
 
     [data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecoration"] {{
@@ -245,12 +245,12 @@ st.markdown(f"""
         border-radius: 10px;
         padding: 16px 20px;
     }}
-    [data-testid="stMetricLabel"] {{ color: #cbd5e1 !important; }}
+    [data-testid="stMetricLabel"] {{ color: #ffffff !important; }}
     [data-testid="stMetricValue"] {{ color: #ffffff !important; font-family: Consolas, monospace; }}
 
     .stTabs [data-baseweb="tab"] {{
         background: rgba(25, 30, 38, 0.9) !important;
-        color: #cbd5e1 !important;
+        color: #e2e8f0 !important;
         border: 1px solid rgba(148, 163, 184, 0.3) !important;
         border-radius: 8px 8px 0 0 !important;
     }}
@@ -267,18 +267,19 @@ st.markdown(f"""
     }}
     [data-testid="stTextInput"] input,
     [data-testid="stTextArea"] textarea,
+    [data-testid="stNumberInput"] input,
     input, textarea, [data-baseweb="select"] > div {{
-        background-color: #0d1015 !important;
-        color: #39ff14 !important;
-        -webkit-text-fill-color: #39ff14 !important;
-        caret-color: #39ff14 !important;
-        border-color: rgba(148, 163, 184, 0.4) !important;
+        background-color: #11161f !important;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+        caret-color: #ffffff !important;
+        border-color: rgba(203, 213, 225, 0.55) !important;
     }}
     [data-testid="stTextInput"] input::placeholder,
     [data-testid="stTextArea"] textarea::placeholder,
     input::placeholder, textarea::placeholder {{
-        color: #39ff14 !important;
-        -webkit-text-fill-color: #39ff14 !important;
+        color: #e2e8f0 !important;
+        -webkit-text-fill-color: #e2e8f0 !important;
         opacity: 1 !important;
     }}
     [data-testid="stWidgetLabel"],
@@ -288,9 +289,10 @@ st.markdown(f"""
     .stCheckbox label,
     .stCheckbox label *,
     .stSelectbox label,
-    .stSelectbox label * {{
-        color: #39ff14 !important;
-        -webkit-text-fill-color: #39ff14 !important;
+    .stSelectbox label *,
+    h2, h3, .stMarkdown, .stMarkdown p {{
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
     }}
     .stButton > button, .stDownloadButton > button {{
         background: linear-gradient(180deg, #4b5563, #1f2937) !important;
@@ -328,7 +330,7 @@ if "mostrar_deudores" not in st.session_state:
     st.session_state.mostrar_deudores = False
 
 st.markdown(
-    "<div style='color:#39ff14;-webkit-text-fill-color:#39ff14;font-weight:600;margin-bottom:4px;'>"
+    "<div style='color:#ffffff;-webkit-text-fill-color:#ffffff;font-weight:600;margin-bottom:4px;'>"
     "Buscar en todo el CRM (nombre, matrícula, teléfono, servicio, repuesto o nota)"
     "</div>",
     unsafe_allow_html=True,
@@ -351,16 +353,16 @@ if busqueda_global.strip():
             st.info("No se encontraron coincidencias.")
         if not rc.empty:
             st.caption(f"Clientes ({len(rc)})")
-            st.dataframe(rc, use_container_width=True, hide_index=True)
+            st.dataframe(rc, width="stretch", hide_index=True)
         if not rt.empty:
             st.caption(f"Tickets ({len(rt)})")
-            st.dataframe(rt[["id", "fecha", "cliente", "matricula", "servicio", "estado", "costo", "pagado", "saldo"]], use_container_width=True, hide_index=True)
+            st.dataframe(rt[["id", "fecha", "cliente", "matricula", "servicio", "estado", "costo", "pagado", "saldo"]], width="stretch", hide_index=True)
         if not rr.empty:
             st.caption(f"Repuestos ({len(rr)})")
-            st.dataframe(rr, use_container_width=True, hide_index=True)
+            st.dataframe(rr, width="stretch", hide_index=True)
         if not rs.empty:
             st.caption(f"Seguimientos ({len(rs)})")
-            st.dataframe(rs, use_container_width=True, hide_index=True)
+            st.dataframe(rs, width="stretch", hide_index=True)
 
 tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "Dashboard", "Clientes", "Tickets", "CRM Seguimiento", "Repuestos", "Excel / Backup"
@@ -395,26 +397,26 @@ with tab1:
             if df_d.empty:
                 st.info("Todo al día, sin saldos pendientes.")
             else:
-                st.dataframe(df_d, use_container_width=True, hide_index=True)
+                st.dataframe(df_d, width="stretch", hide_index=True)
 
     if not df_t.empty:
         c_izq, c_der = st.columns(2)
         with c_izq:
             fig = px.pie(df_t, names="estado", title="Tickets por estado",
                          color_discrete_sequence=["#e2e8f0", "#94a3b8", "#64748b", "#334155"])
-            fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font_color="#f1f5f9")
-            st.plotly_chart(fig, use_container_width=True)
+            fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font_color="#ffffff")
+            st.plotly_chart(fig, width="stretch")
         with c_der:
             fig2 = px.bar(df_t.groupby("metodo_pago", as_index=False)["pagado"].sum(),
                           x="metodo_pago", y="pagado", title="Cobrado por método de pago",
                           color_discrete_sequence=["#94a3b8"])
-            fig2.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font_color="#f1f5f9")
-            st.plotly_chart(fig2, use_container_width=True)
+            fig2.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font_color="#ffffff")
+            st.plotly_chart(fig2, width="stretch")
 
     if not pend_seg.empty:
         st.subheader("Seguimientos pendientes")
         st.dataframe(pend_seg[["id", "fecha_programada", "cliente", "telefono", "matricula", "canal", "motivo"]],
-                     use_container_width=True, hide_index=True)
+                     width="stretch", hide_index=True)
 
 with tab2:
     with st.form("fc", clear_on_submit=True):
@@ -448,7 +450,7 @@ with tab2:
         q = buscar_c.strip().lower()
         mask = vista_c.apply(lambda r: q in " ".join(str(x).lower() for x in r.values), axis=1)
         vista_c = vista_c[mask]
-    st.dataframe(vista_c, use_container_width=True, hide_index=True)
+    st.dataframe(vista_c, width="stretch", hide_index=True)
 
     if not df_c.empty:
         st.subheader("Editar o eliminar cliente")
@@ -489,7 +491,7 @@ with tab2:
         hist_t = df_t[df_t["cliente_id"] == cid_sel] if not df_t.empty else pd.DataFrame()
         if not hist_t.empty:
             st.caption("Historial de tickets de este cliente")
-            st.dataframe(hist_t[["id", "fecha", "servicio", "estado", "costo", "pagado", "saldo"]], use_container_width=True, hide_index=True)
+            st.dataframe(hist_t[["id", "fecha", "servicio", "estado", "costo", "pagado", "saldo"]], width="stretch", hide_index=True)
 
 with tab3:
     if df_c.empty:
@@ -541,7 +543,7 @@ with tab3:
                 f"Total a cobrar: ${vista_t['saldo'].sum():,.2f}"
             )
         st.dataframe(vista_t[["id", "fecha", "cliente", "matricula", "servicio", "estado", "costo", "pagado", "saldo", "metodo_pago", "proxima_visita"]],
-                     use_container_width=True, hide_index=True)
+                     width="stretch", hide_index=True)
 
         if not df_t.empty:
             st.subheader("Gestionar ticket / PDF")
@@ -587,7 +589,7 @@ with tab4:
                                  (opts_c[s_cli], str(s_fec), s_can, s_mot.strip(), "Pendiente"))
                     conn.commit(); conn.close(); st.rerun()
 
-        st.dataframe(df_s, use_container_width=True, hide_index=True)
+        st.dataframe(df_s, width="stretch", hide_index=True)
         if not df_s.empty:
             sid = st.selectbox("Marcar seguimiento", df_s["id"].tolist(), format_func=lambda x: f"Seg #{int(x)}")
             b1, b2 = st.columns(2)
@@ -616,7 +618,7 @@ with tab5:
                     conn.commit(); conn.close(); st.rerun()
                 except Exception as ex:
                     st.error(str(ex))
-    st.dataframe(df_r, use_container_width=True, hide_index=True)
+    st.dataframe(df_r, width="stretch", hide_index=True)
     if not df_r.empty:
         rid = st.selectbox("Ajustar stock", df_r["id"].tolist(), format_func=lambda x: f"ID {int(x)}")
         delta = st.number_input("Cambio (+/-)", value=0, step=1)
